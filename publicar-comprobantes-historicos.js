@@ -35,6 +35,7 @@ const FALLBACK=Object.freeze({
   [5,'319e9092-9b38-4030-9a30-e817042fc862',769]
  ]
 });
+let fuenteHistorica=null;
 let fechaActual='',grupos=[],personas=[],resultados=new Map(),comprobantes=new Map(),preparadas=null,ocupado=false,token=0,objetos=[],dbPromise=null,editando=null,inicio=null;
 const titulo=g=>g.tipo==='ronda'?g.orden+'ª RONDA':g.tipo==='final'?'CARTÓN LLENO FINAL':g.tipo==='consolacion'?'CONSOLACIÓN':g.tipo==='pozo'?'POZO ACUMULADO':'PREMIO ESPECIAL';
 const claveGrupo=g=>g.tipo==='ronda'?'ronda'+g.orden:g.tipo;
@@ -59,7 +60,7 @@ function invalidarPrevia(){
  previa.replaceChildren();
  soltarObjetos();
 }
-function limpiar(){grupos=[];personas=[];resultados.clear();comprobantes.clear();invalidarPrevia();lista.replaceChildren();acciones.hidden=true;}
+function limpiar(){fuenteHistorica=null;grupos=[];personas=[];resultados.clear();comprobantes.clear();invalidarPrevia();lista.replaceChildren();acciones.hidden=true;}
 async function sesion(){
  const {data,error}=await supa.auth.getSession();
  if(error||!data?.session?.access_token)throw Error('Primero inicia sesión en la app de Pagos con tu correo autorizado.');
@@ -256,13 +257,26 @@ function agregarImagenesRespaldo(map){
   map.set(key,FALLBACK.presentadora+'/'+FALLBACK.fecha+'/'+id+'.jpg');
  }
 }
+// Recuperación de solo lectura desde los comprobantes del día. Nunca se limpia ni modifica esa base.
+async function recibosLocales(){
+ if(!window.indexedDB)return [];
+ return new Promise((resolve,reject)=>{const r=indexedDB.open('bingo-comprobantes-premios');r.onupgradeneeded=()=>{r.transaction.abort();};r.onerror=()=>reject(r.error||Error('No se pudo leer la copia local'));r.onblocked=()=>reject(Error('Almacenamiento ocupado'));r.onsuccess=()=>{const db=r.result;if(!db.objectStoreNames.contains('recibos')){db.close();resolve([]);return;}try{const tx=db.transaction('recibos','readonly'),req=tx.objectStore('recibos').getAll();req.onsuccess=()=>{db.close();resolve(req.result||[]);};req.onerror=()=>{db.close();reject(req.error);};tx.onabort=()=>{db.close();reject(tx.error);};}catch(e){db.close();reject(e);}};});
+}
+function coincideRecibo(r,p,g,f,source){
+ if(!source||!r?.blob)return false;
+ try{const k=JSON.parse(r.key),tipo=g.tipo==='consolacion'?'pagosBtnsCon':g.tipo==='pozo'?'pagosBtnsPozo':'pagosBtns'+g.orden;
+ return Array.isArray(k)&&String(k[0])===source&&ResultadosPublicos.fechaISO(String(k[1]))===f&&k[2]===tipo&&String(k[3])===String(p.carton)&&Math.round(Number(k[5])*100)===p.premio_centimos;
+ }catch{return false;}
+}
 async function referenciasCapturas(){
  const map=new Map();
- if(fechaActual===FALLBACK.fecha){agregarImagenesRespaldo(map);return map;}
+ if(fechaActual===FALLBACK.fecha){fuenteHistorica=FALLBACK.source;agregarImagenesRespaldo(map);return map;}
  try{
   const {data,error}=await supa.from('en_vivo_envios')
    .select('fecha,source,ronda,revision,capturas,creado_por').eq('fecha',fechaActual).order('revision',{ascending:false}).limit(200);
   if(error)throw Error(error.message);
+  const fuentes=[...new Set((data||[]).map(f=>String(f.source||'')).filter(Boolean))];
+  fuenteHistorica=fuentes.length===1?fuentes[0]:null;
   const recientes=new Map();
   for(const fila of data||[]){
    const key=String(fila.source)+':'+fila.ronda;
@@ -307,6 +321,8 @@ async function cargarHistorial(){
   grupos=armarPersonas(resultadosFuente,nombresFuente);
   personas=grupos.flatMap(g=>g.ganadores);
   resultados=await referenciasCapturas();
+  let locales=[],recuperados=0,errorLocal=false;
+  if(fuenteHistorica){try{locales=await recibosLocales();}catch{errorLocal=true;}}
   for(const p of personas){
    try{
     const r=await idb('get',f+':'+p.carton);
@@ -317,9 +333,13 @@ async function cargarHistorial(){
      comprobantes.set(p.carton,{blob:r.blob,image:await imagen(r.blob,1200,2500),masks:validMasks(r.masks),reviewed:false});
     }
    }catch{} // Si IndexedDB falla, permite seleccionar otra vez la foto.
+   if(!comprobantes.has(p.carton)&&fuenteHistorica){
+    const grupo=grupos.find(g=>g.ganadores.includes(p)),coincidencias=locales.filter(r=>coincideRecibo(r,p,grupo,f,fuenteHistorica));
+    if(coincidencias.length===1){try{const r=coincidencias[0],masks=validMasks(r.masks),img=await imagen(r.blob,1200,2500);comprobantes.set(p.carton,{blob:r.blob,image:img,masks,reviewed:false});recuperados++;}catch{errorLocal=true;}}
+   }
   }
   pintarGanadores();acciones.hidden=false;
-  aviso('✓ '+personas.length+' ganadores recuperados del '+f+'. '+origen+'. Adjunta y revisa sus comprobantes bancarios.');
+  aviso('✓ '+personas.length+' ganadores recuperados del '+f+'. '+origen+'. '+recuperados+' comprobante(s) recuperados de Pagos en este dispositivo. Revisa la cobertura y adjunta solo los que falten.'+(errorLocal?' No se pudo leer parte del almacenamiento local.':''));
  }catch(e){limpiar();aviso('⚠️ '+(e.message||'No se pudo consultar la fecha.'));}
  finally{bloquear(false);}
 }
