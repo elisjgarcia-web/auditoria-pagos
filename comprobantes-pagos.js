@@ -36,7 +36,7 @@
  }
  function blobCanvas(c){return new Promise((resolve,reject)=>c.toBlob(b=>b?resolve(b):reject(Error('No se pudo preparar la imagen')),'image/png'));}
  async function imagenBlob(blob){const url=URL.createObjectURL(blob);try{return await new Promise((resolve,reject)=>{const i=new Image();i.onload=()=>resolve(i);i.onerror=()=>reject(Error('No se pudo abrir la captura'));i.src=url;});}finally{URL.revokeObjectURL(url);}}
- async function guardar(s){if(s.cancelled)return;const revision=++s.revision;s.file=null;actualizar(s);try{const out=document.createElement('canvas');pintar(s,out);const b=await blobCanvas(out);if(revision!==s.revision||s.cancelled)return;s.file=new File([b],'premio-'+String(s.carton||'ganador').replace(/[^a-z0-9-]/gi,'-')+'.png',{type:'image/png'});try{await persistir(s);if(revision===s.revision)aviso(s,'Captura guardada en este dispositivo. Revisa la cobertura antes de compartir.');}catch{if(revision===s.revision)aviso(s,'Captura lista. No se pudo guardar en este dispositivo; mantenla abierta hasta compartir.');}}catch(e){aviso(s,e.message);}finally{actualizar(s);}}
+ async function guardar(s){if(s.cancelled)return;const revision=++s.revision;s.file=null;actualizar(s);try{const out=document.createElement('canvas');pintar(s,out);const b=await blobCanvas(out);if(revision!==s.revision||s.cancelled)return;s.file=s.masks.length===2?new File([b],'premio-'+String(s.carton||'ganador').replace(/[^a-z0-9-]/gi,'-')+'.png',{type:'image/png'}):null;try{await persistir(s);if(revision===s.revision)aviso(s,s.masks.length===2?'Captura guardada en este dispositivo. Revisa la cobertura antes de compartir.':'Falta colocar los dos bloques de cobertura.');}catch{if(revision===s.revision)aviso(s,'Captura lista. No se pudo guardar en este dispositivo; mantenla abierta hasta compartir.');}}catch(e){aviso(s,e.message);}finally{actualizar(s);}}
  async function cargar(s,file){
   if(!file)return;await s.restauracion;if(s.busy||s.cancelled)return;
   if(!['image/png','image/jpeg','image/webp'].includes(file.type)){aviso(s,'Usa una captura JPG, PNG o WebP.');return;}
@@ -46,11 +46,21 @@
   try{const img=await imagenBlob(file);if(s.cancelled)return;if(img.width*img.height>40000000)throw Error('La captura es demasiado grande.');const c=document.createElement('canvas'),scale=Math.min(1,1200/img.width,2600/img.height);c.width=Math.max(1,Math.round(img.width*scale));c.height=Math.max(1,Math.round(img.height*scale));c.getContext('2d').drawImage(img,0,0,c.width,c.height);const blob=await blobCanvas(c);if(s.cancelled)return;s.image=c;s.blob=blob;s.masks=localizarDatos(c);await guardar(s);if(s.masks.length!==2){s.file=null;aviso(s,'No reconocí las filas de este formato. Toca la primera mitad del teléfono y luego la de la cédula para colocar los bloques.');}}
   catch(e){aviso(s,e.message||'No se pudo abrir la captura.');}finally{s.busy=false;actualizar(s);}
  }
- function punto(e,canvas){const r=canvas.getBoundingClientRect();return{x:(e.clientX-r.left)/r.width,y:(e.clientY-r.top)/r.height};}
+ function punto(e,canvas){const r=canvas.getBoundingClientRect();if(!r.width||!r.height)return null;return{x:(e.clientX-r.left)/r.width,y:(e.clientY-r.top)/r.height,w:r.width,h:r.height};}
  function ajustarCobertura(s,canvas){let drag=null;
-  canvas.onpointerdown=e=>{if(!s.image||s.busy||!canvas.classList.contains('cp-editando'))return;activo=s;const p=punto(e,canvas);for(let i=s.masks.length-1;i>=0;i--){const m=s.masks[i];if(p.x>=m.x&&p.x<=m.x+m.w&&p.y>=m.y&&p.y<=m.y+m.h){drag={i,dx:p.x-m.x,dy:p.y-m.y};s.file=null;canvas.setPointerCapture?.(e.pointerId);e.preventDefault();actualizar(s);return;}}if(s.masks.length<2){s.masks.push({x:Math.max(0,Math.min(.86,p.x)),y:Math.max(0,Math.min(.975,p.y-.01)),w:.14,h:.025});actualizar(s);if(s.masks.length===2)guardar(s);else aviso(s,'Ahora toca sobre los primeros dígitos de la cédula.');}};
-  canvas.onpointermove=e=>{if(!drag)return;const p=punto(e,canvas),m=s.masks[drag.i];m.x=Math.max(0,Math.min(1-m.w,p.x-drag.dx));m.y=Math.max(0,Math.min(1-m.h,p.y-drag.dy));for(const v of s.views)if(v.wrap.isConnected&&v.wrap.closest('.cp-ganador')?.open!==false)pintar(s,v.canvas,true);};
-  canvas.onpointerup=canvas.onpointercancel=()=>{if(drag){drag=null;guardar(s);}};
+  const pintarVistas=()=>{for(const v of s.views)if(v.wrap.isConnected&&v.wrap.closest('.cp-ganador')?.open!==false)pintar(s,v.canvas,true);};
+  const terminar=e=>{if(!drag||(e&&e.pointerId!==undefined&&drag.pointerId!==undefined&&e.pointerId!==drag.pointerId))return;drag=null;if(!s.cancelled&&s.image)guardar(s);};
+  canvas.onpointerdown=e=>{
+   if(!s.image||s.busy||s.cancelled||drag||e.isPrimary===false||(e.button!==undefined&&e.button!==0)||!canvas.classList.contains('cp-editando'))return;
+   const p=punto(e,canvas);if(!p)return;activo=s;
+   let i=-1,dist=Infinity;
+   for(let j=s.masks.length-1;j>=0;j--){const m=s.masks[j],dx=Math.max(m.x-p.x,0,p.x-m.x-m.w)*p.w,dy=Math.max(m.y-p.y,0,p.y-m.y-m.h)*p.h,d=Math.hypot(dx,dy);
+    if(d<dist&&(d===0||(s.masks.length===2&&d<=14))){dist=d;i=j;}}
+   if(i>=0){const m=s.masks[i];drag={i,dx:p.x-m.x,dy:p.y-m.y,pointerId:e.pointerId};s.revision++;s.file=null;try{if(e.pointerId!==undefined)canvas.setPointerCapture?.(e.pointerId);}catch{}e.preventDefault();actualizar(s);return;}
+   if(s.masks.length<2){s.masks.push({x:Math.max(0,Math.min(.86,p.x)),y:Math.max(0,Math.min(.975,p.y-.01)),w:.14,h:.025});e.preventDefault();guardar(s);if(s.masks.length<2)aviso(s,'Ahora toca sobre los primeros dígitos de la cédula.');}
+  };
+  canvas.onpointermove=e=>{if(!drag||s.cancelled||(e.pointerId!==undefined&&drag.pointerId!==undefined&&e.pointerId!==drag.pointerId))return;const p=punto(e,canvas),m=s.masks[drag.i];if(!p||!m)return;m.x=Math.max(0,Math.min(1-m.w,p.x-drag.dx));m.y=Math.max(0,Math.min(1-m.h,p.y-drag.dy));e.preventDefault();pintarVistas();};
+  canvas.onpointerup=canvas.onpointercancel=canvas.onlostpointercapture=terminar;
  }
  function descargar(file){const a=el('a'),url=URL.createObjectURL(file);a.href=url;a.download=file.name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);}
  async function compartir(file,status){try{if(navigator.canShare?.({files:[file]})){try{await navigator.share({files:[file],title:'Bingo Andino 75 · Comprobantes'});status('Imagen preparada para compartir.');return;}catch(e){if(e.name==='AbortError'){status('Compartir cancelado.');return;}if(e.name!=='NotAllowedError')throw e;}}descargar(file);status('Imagen descargada. Adjunta ese archivo en WhatsApp.');}catch{status('No se pudo compartir la imagen. Intenta de nuevo.');}}
@@ -151,6 +161,7 @@
    canvas.classList.toggle('cp-imagen-grande',editando);
    miniaturas.classList.toggle('recibo-edicion-activa',editando);
    zoomPago.textContent=editando?'✓ Terminar ajuste de cobertura':'✏️ Ajustar cobertura del comprobante';
+   if(editando)aviso(s,'Arrastra las rayas moradas para cubrir teléfono y cédula. Si falta alguna, toca donde debe quedar.');
   };
   resultCanvas.onclick=()=>ampliarImagen(s,'resultado');
   canvas.onclick=()=>{if(!canvas.classList.contains('cp-editando'))ampliarImagen(s,'pago');};

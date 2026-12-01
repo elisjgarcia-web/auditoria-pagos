@@ -105,3 +105,5 @@ test('resumen conserva todos los ganadores, crece con nombres largos y separa lo
  assert.equal(w.document.getElementById('pre6').value,'180000');
  }finally{w.close();}
 });
+
+test('ajuste táctil de cobertura guarda el movimiento incluso al perder captura del puntero',async()=>{const t=setup(),{w}=t;try{w.document.getElementById('fechaSorteo').value='30/11/2026';w.crearBotonesPago('pagosBtns1',[pagos()[0]],'ok1');const wrap=w.document.querySelector('.recibo-pago');await attach(w,wrap);const c=wrap.querySelector('.recibo-pago-vista'),before=JSON.stringify([...t.map.values()][0].masks);c.onpointerdown(new w.MouseEvent('pointerdown',{clientX:12,clientY:104}));assert.equal(wrap.querySelector('.recibo-compartir').disabled,true);c.onpointermove(new w.MouseEvent('pointermove',{clientX:22,clientY:108}));c.onlostpointercapture(new w.MouseEvent('lostpointercapture'));await tick();assert.notEqual(JSON.stringify([...t.map.values()][0].masks),before);assert.equal(wrap.querySelector('.recibo-compartir').disabled,false);assert.match(read('compacto-pagos.css'),/first-child:not\(:only-child\)/);}finally{w.close();}});
