@@ -75,6 +75,19 @@ function mostrar(container,payload){
   card.appendChild(list);
   if(individual)card.appendChild(make('div','ganadores-reparto','Por ganador'));
   else if(iguales&&g.ganadores.length>1)card.appendChild(make('div','ganadores-reparto',bs(g.ganadores[0].premio_centimos)+' por ganador'));
+  const pozo=payload.pozo_incluido;
+  if(pozo&&['ronda','final'].includes(g.tipo)&&Number(pozo.ronda)===g.orden&&
+     Number(pozo.premio_ronda)>0&&Number(pozo.premio_pozo)>0&&
+     Number(pozo.premio_ronda)+Number(pozo.premio_pozo)===Number(pozo.total)&&
+     total===Number(pozo.total)*100){
+   const banner=make('div','resultado-publico resultado-pozo-incluido');
+   banner.style.cssText='grid-column:1/-1;background:linear-gradient(135deg,#ffeaa1,#e6ae31,#fff0af);color:#4b174f;text-align:center;border:1px solid #b88621';
+   banner.appendChild(make('div','ganadores-categoria','¡POZO ACUMULADO GANADO!'));
+   banner.appendChild(make('div','ganadores-premio',bs(Number(pozo.premio_pozo)*100)));
+   banner.appendChild(make('div','ganadores-reparto',titulo(g)+' · Premio base: '+bs(Number(pozo.premio_ronda)*100)));
+   banner.appendChild(make('div','ganadores-reparto','Incluido en los '+bs(Number(pozo.total)*100)+' de abajo'));
+   grid.appendChild(banner);
+  }
   grid.appendChild(card);
  });
  sheet.appendChild(grid);sheet.appendChild(make('footer','ganadores-pie','¡Felicitaciones a todos nuestros ganadores!'));
