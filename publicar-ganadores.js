@@ -12,7 +12,7 @@ window.vistaPreviaGanadores=async function(){
  try{
   pendiente=null;el('confirmarPublicacion').disabled=true;
   const {data:{session},error}=await supa.auth.getSession();if(error||!session)throw Error('Primero verifica tu acceso a Supabase.');
-  pendiente=preparar();const nombres={};pendiente.grupos.forEach(g=>g.ganadores.forEach(w=>{nombres[w.carton]=buscar(String(w.carton))?.nombre||''}));ResultadosPublicos.mostrar(el('vistaPublicacion'),{...pendiente,nombres});
+  pendiente=preparar();const nombres={};pendiente.grupos.forEach(g=>g.ganadores.forEach(w=>{nombres[w.carton]=buscar(String(w.carton))?.nombre||''}));const pozo=pendiente.grupos.filter(g=>g.tipo==='ronda'||g.tipo==='final').map(g=>window.PozoCapturas?.resumenRonda?.(g.orden)).find(Boolean);ResultadosPublicos.mostrar(el('vistaPublicacion'),{...pendiente,nombres,pozo_incluido:pozo});
   el('dialogoPublicacion').showModal();el('confirmarPublicacion').disabled=false;estado('Vista previa lista. Revisa la fecha, todos los cartones y sus premios.');
  }catch(e){estado(e.message)}
 };
